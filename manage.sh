@@ -235,15 +235,39 @@ model_name = os.environ["_MODEL"]
 cache_dir  = os.environ.get("HF_HOME", "/var/lib/whisper")
 
 try:
-    from faster_whisper import WhisperModel
-    print(f"  Downloading '{model_name}' (compute_type=int8) ...")
+    from optimum.intel.openvino import OVWhisperModel
+    from transformers import AutoProcessor
+
+    print(f"  Downloading '{model_name}' and exporting to OpenVINO ...")
     sys.stdout.flush()
-    WhisperModel(
-        model_name,
-        device="cpu",
-        compute_type="int8",
-        download_root=cache_dir,
+
+    model_map = {
+        "tiny": "openai/whisper-tiny",
+        "tiny.en": "openai/whisper-tiny.en",
+        "base": "openai/whisper-base",
+        "base.en": "openai/whisper-base.en",
+        "small": "openai/whisper-small",
+        "small.en": "openai/whisper-small.en",
+        "medium": "openai/whisper-medium",
+        "medium.en": "openai/whisper-medium.en",
+        "large-v1": "openai/whisper-large-v1",
+        "large-v2": "openai/whisper-large-v2",
+        "large-v3": "openai/whisper-large-v3",
+        "large-v3-turbo": "openai/whisper-large-v3-turbo",
+        "turbo": "openai/whisper-large-v3-turbo",
+    }
+    hf_model = model_map.get(model_name, model_name)
+
+    OVWhisperModel.from_pretrained(
+        hf_model,
+        export=True,
+        cache_dir=cache_dir,
     )
+    AutoProcessor.from_pretrained(
+        hf_model,
+        cache_dir=cache_dir,
+    )
+
     print(f"  Model '{model_name}' downloaded successfully.")
     print(f"  Cache location: {cache_dir}")
 except Exception as exc:
