@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # curl is used by run.sh for the public-IP lookup and the health-check poll.
 RUN set -x \
     && apt-get update \
-    && apt-get install -y --no-install-recommends curl bzip2 \
+    && apt-get install -y --no-install-recommends curl bzip2 intel-opencl-icd \
     && python3 -m venv /opt/venv \
     && pip install --no-cache-dir \
          faster-whisper \
