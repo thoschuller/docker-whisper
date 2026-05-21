@@ -82,7 +82,113 @@ def _load_model() -> None:
     """Import and initialise the faster-whisper model from environment config."""
     global _model, _model_name, _beam_size, _word_timestamps
 
-    from faster_whisper import WhisperModel  # deferred — keeps import fast
+
+import transformers
+from optimum.intel.openvino import OVWhisperModel
+from transformers import AutoProcessor, pipeline
+
+class Word:
+    def __init__(self, word, start, end, probability):
+        self.word = word
+        self.start = start
+        self.end = end
+        self.probability = probability
+
+class Segment:
+    def __init__(self, text, start, end, words=None):
+        self.text = text
+        self.start = start
+        self.end = end
+        self.words = words or []
+
+class Info:
+    def __init__(self, language):
+        self.language = language
+
+class WhisperModel:
+    def __init__(self, model_size_or_path, device="cpu", compute_type="int8", cpu_threads=0, download_root=None, local_files_only=False):
+        # Map simple model names to HF Hub models
+        model_map = {
+            "tiny": "openai/whisper-tiny",
+            "tiny.en": "openai/whisper-tiny.en",
+            "base": "openai/whisper-base",
+            "base.en": "openai/whisper-base.en",
+            "small": "openai/whisper-small",
+            "small.en": "openai/whisper-small.en",
+            "medium": "openai/whisper-medium",
+            "medium.en": "openai/whisper-medium.en",
+            "large-v1": "openai/whisper-large-v1",
+            "large-v2": "openai/whisper-large-v2",
+            "large-v3": "openai/whisper-large-v3",
+            "large-v3-turbo": "openai/whisper-large-v3-turbo",
+            "turbo": "openai/whisper-large-v3-turbo",
+        }
+        hf_model = model_map.get(model_size_or_path, model_size_or_path)
+
+        ov_config = {"PERFORMANCE_HINT": "LATENCY"}
+        if cpu_threads > 0:
+            ov_config["INFERENCE_NUM_THREADS"] = str(cpu_threads)
+
+        self.model = OVWhisperModel.from_pretrained(
+            hf_model,
+            export=True,
+            cache_dir=download_root,
+            local_files_only=local_files_only,
+            ov_config=ov_config
+        )
+        self.processor = AutoProcessor.from_pretrained(
+            hf_model,
+            cache_dir=download_root,
+            local_files_only=local_files_only
+        )
+        self.pipe = pipeline(
+            "automatic-speech-recognition",
+            model=self.model,
+            tokenizer=self.processor.tokenizer,
+            feature_extractor=self.processor.feature_extractor,
+            chunk_length_s=30,
+        )
+
+    def transcribe(self, audio, language=None, task=None, initial_prompt=None, temperature=0, beam_size=5, word_timestamps=False, vad_filter=False):
+        generate_kwargs = {}
+        if language:
+            generate_kwargs["language"] = language
+        if task:
+            generate_kwargs["task"] = task
+
+        result = self.pipe(audio, return_timestamps="word" if word_timestamps else True, generate_kwargs=generate_kwargs)
+
+        # Pipeline returns {'text': '...', 'chunks': [{'timestamp': (start, end), 'text': '...'}]}
+        # With return_timestamps="word", it might return word-level chunks. Let's group them or return them.
+        segments = []
+        chunks = result.get("chunks", [])
+
+        if word_timestamps:
+            # Reconstruct segments from words (simplistic approach for compatibility)
+            words = []
+            for c in chunks:
+                w = Word(c["text"], c["timestamp"][0], c["timestamp"][1] if c["timestamp"][1] else c["timestamp"][0] + 0.5, 1.0)
+                words.append(w)
+
+            # Create a single segment for simplicity or group by sentence
+            if words:
+                seg = Segment(result.get("text", ""), words[0].start, words[-1].end, words)
+                segments.append(seg)
+        else:
+            for c in chunks:
+                ts = c["timestamp"]
+                start = ts[0]
+                end = ts[1] if ts[1] is not None else start + 1.0
+                segments.append(Segment(c["text"], start, end))
+
+        def seg_generator():
+            for s in segments:
+                yield s
+
+        # We don't have exact detected language if auto, but we can return the provided or "en"
+        info = Info(language or "en")
+        return seg_generator(), info
+
 
     model_name       = os.environ.get("WHISPER_MODEL",        "base").strip()
     device           = os.environ.get("WHISPER_DEVICE",       "cpu").strip()

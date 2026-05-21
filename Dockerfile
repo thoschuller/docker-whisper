@@ -4,7 +4,7 @@
 # This work is licensed under the MIT License
 # See: https://opensource.org/licenses/MIT
 
-FROM python:3.12-slim
+FROM python:3.11-slim
 
 WORKDIR /opt/src
 
@@ -20,7 +20,12 @@ RUN set -x \
     && apt-get install -y --no-install-recommends curl bzip2 intel-opencl-icd \
     && python3 -m venv /opt/venv \
     && pip install --no-cache-dir \
-         faster-whisper \
+         openvino \
+         "optimum[openvino]" \
+         optimum-intel \
+         transformers \
+         librosa \
+         soundfile \
          fastapi \
          "uvicorn[standard]" \
          python-multipart \
